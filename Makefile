@@ -4,10 +4,10 @@
 
 EXTENSION_NAME := subtoken
 # The exact DuckDB release the packaged artifact is built for. The extension
-# uses DuckDB 2.0's v2 C API, which 2.0.0 ships as unstable, so the trailer
+# uses DuckDB 2.0's v2 C API, which DuckDB 2.0 ships as unstable, so the trailer
 # carries the C_STRUCT_UNSTABLE ABI and DuckDB loads the artifact on this
 # release only. Mirrors MIN_DUCKDB_VERSION in crates/subtoken-duckdb/src/lib.rs.
-TARGET_DUCKDB_VERSION := v2.0.0
+TARGET_DUCKDB_VERSION := v2.0.1
 ABI_TYPE := C_STRUCT_UNSTABLE
 EXTENSION_VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 

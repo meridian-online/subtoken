@@ -37,7 +37,7 @@ WHAT THIS CHECKS, and why each expectation comes from where it does:
         apart in silence.
 
     abi type            C_STRUCT_UNSTABLE, always
-        The extension is built on DuckDB 2.0's v2 C API, which DuckDB 2.0.0
+        The extension is built on DuckDB 2.0's v2 C API, which DuckDB 2.0
         ships as unstable. DuckDB refuses a `C_STRUCT` trailer on an extension
         that uses the v2 API, because the v2 API has no stable surface yet, so
         a build that lost `USE_UNSTABLE_C_API` or the Makefile's `ABI_TYPE`

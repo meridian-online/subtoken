@@ -68,14 +68,14 @@
 //!
 //! # Registration on DuckDB 2.0
 //!
-//! The extension is built on DuckDB 2.0's v2 C API, which DuckDB 2.0.0 ships
+//! The extension is built on DuckDB 2.0's v2 C API, which DuckDB 2.0 ships
 //! as unstable. The artifact's footer is `C_STRUCT_UNSTABLE` with DuckDB
-//! version `v2.0.0`, so it loads on exactly that DuckDB release. The README's
+//! version `v2.0.1`, so it loads on exactly that DuckDB release. The README's
 //! "Building it" section lists what a new release changes, starting with
 //! [`MIN_DUCKDB_VERSION`].
 //!
 //! The crate carries its own v2 bindings instead of depending on duckdb-rs:
-//! `subtoken-duckdb-sys` vendors DuckDB v2.0.0's headers, and
+//! `subtoken-duckdb-sys` vendors DuckDB v2.0.1's headers, and
 //! `scripts/regenerate_v2_bindings.sh` generates the bindings from them; CI
 //! fails if the checked-in bindings drift from the headers.
 //!
@@ -103,9 +103,9 @@ use capi::{guard, Call, Docs, Registrar, ScalarFunction};
 use subtoken_duckdb_sys::duckdb_v2_extension_input;
 
 /// The exact DuckDB release this artifact is built for and declares in its
-/// footer. The v2 C API is unstable on DuckDB 2.0.0, so DuckDB loads the
+/// footer. The v2 C API is unstable on DuckDB 2.0, so DuckDB loads the
 /// artifact on this release only.
-const MIN_DUCKDB_VERSION: &str = "v2.0.0";
+const MIN_DUCKDB_VERSION: &str = "v2.0.1";
 
 /// The footer's DuckDB version and the API table `init` requests name the same
 /// release, or the build fails.

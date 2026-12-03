@@ -39,7 +39,7 @@ env:
   # `ci_tools_version` passed beside it are the pin, and that same script fails
   # when those two disagree. A third copy here would read like the pin while
   # controlling nothing, so there is not one.
-  DUCKDB_VERSION: v2.0.0
+  DUCKDB_VERSION: v2.0.1
 
 # Only a release tag builds the macOS platforms. GitHub's free plan runs a few
 # macOS jobs at a time across the whole organisation, and every run queues
@@ -53,7 +53,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
     with:
-      duckdb_version: v2.0.0
+      duckdb_version: v2.0.1
       ci_tools_version: v2.0-cyanoptera
       extension_name: subtoken
       # The Rust toolchain builds the cdylib; python3 backs the metadata-stamp
@@ -73,7 +73,7 @@ jobs:
     if: ${{ !startsWith(github.ref, 'refs/tags/') }}
     uses: duckdb/extension-ci-tools/.github/workflows/_extension_distribution.yml@v2.0-cyanoptera
     with:
-      duckdb_version: v2.0.0
+      duckdb_version: v2.0.1
       ci_tools_version: v2.0-cyanoptera
       extension_name: subtoken
       extra_toolchains: 'rust;python3'

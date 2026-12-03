@@ -22,7 +22,7 @@ pub use bindings::*;
 /// The table version requested from `get_api`. The loader of an unstable
 /// extension reads only the major version; the table matches the DuckDB
 /// release the vendored headers came from.
-pub const API_VERSION: &CStr = c"v2.0.0";
+pub const API_VERSION: &CStr = c"v2.0.1";
 
 static TABLE: OnceLock<duckdb_ext_api_v2> = OnceLock::new();
 
@@ -54,7 +54,7 @@ pub unsafe fn init(input: *mut duckdb_v2_extension_input) -> bool {
     // SAFETY: a non-NULL result points at a table DuckDB keeps alive for the
     // call; we copy it, so the copy outlives that. Reading
     // `size_of::<duckdb_ext_api_v2>()` bytes is in bounds because the
-    // extension's footer is C_STRUCT_UNSTABLE with DuckDB version v2.0.0, and
+    // extension's footer is C_STRUCT_UNSTABLE with DuckDB version v2.0.1, and
     // DuckDB refuses to load such an extension on any other version, so the only
     // DuckDB that calls this entrypoint is the one these headers came from.
     let table = unsafe { *(table as *const duckdb_ext_api_v2) };

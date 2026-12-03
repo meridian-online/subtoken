@@ -15,7 +15,7 @@ env:
   # The DuckDB the SQL tests load the artifact into. The artifact is built on
   # DuckDB 2.0's unstable v2 C API and its trailer names this exact release, so
   # it loads on this version only.
-  DUCKDB_VERSION: v2.0.0
+  DUCKDB_VERSION: v2.0.1
 
 jobs:
   # The committed bindings must be exactly what the pinned bindgen writes from

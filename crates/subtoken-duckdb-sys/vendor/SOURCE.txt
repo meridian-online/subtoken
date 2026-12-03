@@ -3,9 +3,9 @@ src/include/ in the DuckDB source repository (github.com/duckdb/duckdb), and
 LICENSE is that repository's LICENSE at the same tag (DuckDB is MIT licensed;
 the notice has to travel with the copied headers).
 
-tag:    v2.0.0
-commit: d54cbbe3df17e8e5ce68312f483b4155836112aa
-date:   2026-10-21
+tag:    v2.0.1
+commit: 8d78114e90a53823803660bf821f6073ac87da8c
+date:   2026-11-19
 
 To move to another DuckDB release, follow the checklist under "Building it" in
 the top-level README.md.
