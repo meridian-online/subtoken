@@ -16,7 +16,7 @@ LIMIT 100;
 
 ## Requirements
 
-The extension needs DuckDB 2.0.0 exactly. DuckDB 2.0 ships its v2 C API as unstable, so a build loads only on the DuckDB release it was built for; each DuckDB release gets a rebuild. If you are on DuckDB 1.5, `INSTALL subtoken FROM community` fetches the earlier build, which stays pinned to the v1 commit it was published from.
+The extension needs DuckDB 2.0.1 exactly. DuckDB 2.0 ships its v2 C API as unstable, so a build loads only on the DuckDB release it was built for; each DuckDB release gets a rebuild. If you are on DuckDB 1.5, `INSTALL subtoken FROM community` fetches the earlier build, which stays pinned to the v1 commit it was published from.
 
 `duckdb_functions()` describes each function, with real parameter names, a description, a runnable example and a category:
 
@@ -193,7 +193,7 @@ What it costs is adaptivity: the values kept are the ones seen first in the sess
 
 ## Building it
 
-Needs a Rust toolchain, Python 3 for the packaging and test scripts, and the `duckdb` CLI (v2.0.0) for the SQL tests. `make check` also needs PyYAML, because it reads `description.yml` with a parser rather than a regex.
+Needs a Rust toolchain, Python 3 for the packaging and test scripts, and the `duckdb` CLI (v2.0.1) for the SQL tests. `make check` also needs PyYAML, because it reads `description.yml` with a parser rather than a regex.
 
 ```
 make check            # formatting, clippy, Rust tests, the artifact, the SQL tests, the registry entry
@@ -204,7 +204,7 @@ make mutation-check   # break the code on purpose and require the tests to notic
 
 `make check` and `make community-check` are what CI runs. `make mutation-check` is not, because each of its SQL mutations rebuilds the release binary; it applies a table of deliberate defects one at a time and fails unless the test named against each one reddens, which is the difference between a suite that is green and a suite that is watching. CI does run `scripts/mutation_check.py --check-anchors`, which applies no mutation and asserts only that each one still names a line that exists.
 
-subtoken carries its own bindings to the v2 C API rather than depending on duckdb-rs: `subtoken-duckdb-sys` vendors DuckDB v2.0.0's headers, `scripts/regenerate_v2_bindings.sh` generates the Rust bindings from them, and CI fails if the checked-in bindings drift. The artifact's footer is `C_STRUCT_UNSTABLE` pinned to `v2.0.0`. The text `duckdb_functions()` shows lives in the `DOCS` table in `crates/subtoken-duckdb/src/lib.rs`; `scripts/check_documented_surface.py` and SQL test 13 hold it to the registered catalog.
+subtoken carries its own bindings to the v2 C API rather than depending on duckdb-rs: `subtoken-duckdb-sys` vendors DuckDB v2.0.1's headers, `scripts/regenerate_v2_bindings.sh` generates the Rust bindings from them, and CI fails if the checked-in bindings drift. The artifact's footer is `C_STRUCT_UNSTABLE` pinned to `v2.0.1`. The text `duckdb_functions()` shows lives in the `DOCS` table in `crates/subtoken-duckdb/src/lib.rs`; `scripts/check_documented_surface.py` and SQL test 13 hold it to the registered catalog.
 
 ### Moving to a new DuckDB release
 
@@ -216,7 +216,7 @@ The extension loads on exactly one DuckDB release, so each release is a small ch
 4. Set `MIN_DUCKDB_VERSION` in `crates/subtoken-duckdb/src/lib.rs`.
 5. Set `TARGET_DUCKDB_VERSION` in the `Makefile`.
 6. Set `DUCKDB_VERSION` in `.github/workflows/ci.yml`, and `DUCKDB_VERSION` and both build jobs' `duckdb_version` in `.github/workflows/MainDistributionPipeline.yml`. If extension-ci-tools has a new branch for the release, move all of its pins together: both build jobs' `uses:` ref and `ci_tools_version` in `MainDistributionPipeline.yml`, and the `extension-ci-tools` submodule. Then `git grep -n 'v2\.0\.0' -- ':!crates/subtoken-duckdb-sys/vendor' ':!crates/subtoken-duckdb-sys/src/bindings.rs'` to catch any other copy.
-7. Update the "DuckDB 2.0.0 exactly" text in `README.md` and `description.yml`.
+7. Update the "DuckDB <version> exactly" text in `README.md` and `description.yml`.
 8. After the change is merged, change the registry entry in `duckdb/community-extensions`.
 
 `make community-check` is the local form of the registry's own build. It needs `git submodule update --init --recursive` for `extension-ci-tools`, and it creates `configure/`, which is gitignored. `configure/extension_version.txt` must never be tracked: the upstream recipe writes that file only when it is absent, so a tracked copy would never be refreshed and would stamp a stale version onto every published artifact.
