@@ -270,6 +270,44 @@ MUTATIONS: list[Mutation] = [
         expect_red="text_is_reported_clipped_by_the_character_cut_alone",
         also_reddens=["the_clipped_verdict_matches_what_the_cap_cost_the_vector"],
     ),
+    # A verdict that compares how many ids reach the mean rather than which.
+    # A cut that turns one token into another of the same count, "planet" into
+    # "plane", changes the vector and leaves the counts equal.
+    Mutation(
+        name="the_verdict_compares_id_counts_not_ids",
+        file=f"{CORE}/model.rs",
+        old="        pooled.truncate(max_tokens);\n\n        pooled != whole",
+        new="        pooled.truncate(max_tokens);\n\n        pooled.len() != whole.len()",
+        expect_red="the_character_cut_is_reported_to_the_character_on_a_cut_that_keeps_the_token_count",
+        also_reddens=["the_clipped_verdict_matches_what_the_cap_cost_the_vector"],
+    ),
+    Mutation(
+        name="the_verdict_compares_id_counts_not_ids_seen_from_sql",
+        file=f"{CORE}/model.rs",
+        old="        pooled.truncate(max_tokens);\n\n        pooled != whole",
+        new="        pooled.truncate(max_tokens);\n\n        pooled.len() != whole.len()",
+        expect_red="10_a_long_text",
+        kind="sql",
+    ),
+    # The cut one character late: inside the 21-character window the coarser
+    # character-cut probes bracket, so only the probes pinned at 3072 and 3073
+    # characters can see it.
+    Mutation(
+        name="the_character_cut_lands_one_character_late",
+        file=f"{CORE}/model.rs",
+        old="            .nth(max_tokens.saturating_mul(median_token_length))",
+        new="            .nth(max_tokens.saturating_mul(median_token_length) + 1)",
+        expect_red="the_character_cut_is_reported_to_the_character_on_a_cut_that_keeps_the_token_count",
+        also_reddens=["the_clipped_verdict_matches_what_the_cap_cost_the_vector"],
+    ),
+    Mutation(
+        name="the_character_cut_lands_one_character_late_seen_from_sql",
+        file=f"{CORE}/model.rs",
+        old="            .nth(max_tokens.saturating_mul(median_token_length))",
+        new="            .nth(max_tokens.saturating_mul(median_token_length) + 1)",
+        expect_red="10_a_long_text",
+        kind="sql",
+    ),
     # ── the cache ────────────────────────────────────────────────────────────
     Mutation(
         name="cache_key_drops_the_model_half",
@@ -1111,6 +1149,27 @@ MUTATIONS: list[Mutation] = [
             "            }"
         ),
         new="            ptr::copy_nonoverlapping(entries.as_ptr(), slots, entries.len());",
+        expect_red="04_null_and_empty",
+        kind="sql",
+    ),
+    # A BOOLEAN writer that marks NULL on the first row of a chunk and no
+    # other. The constant subtoken_is_truncated(NULL) is that first row, so
+    # only a nullable column with NULLs further down can see it.
+    Mutation(
+        name="a_null_verdict_is_marked_on_the_first_row_only",
+        file=CAPI,
+        old=(
+            "                *data.add(row) = value.unwrap_or(false);\n"
+            "            }\n"
+            "            for (row, value) in rows.iter().enumerate() {\n"
+            "                if value.is_none() {"
+        ),
+        new=(
+            "                *data.add(row) = value.unwrap_or(false);\n"
+            "            }\n"
+            "            for (row, value) in rows.iter().enumerate() {\n"
+            "                if value.is_none() && row == 0 {"
+        ),
         expect_red="04_null_and_empty",
         kind="sql",
     ),
