@@ -94,9 +94,6 @@ TAG_INSPECTION_JOB = "no-network-macos"
 #: inspection jobs' lists, at run time, from the build that ran.
 UPLOAD_CHECK_JOB = "every-upload-inspected"
 
-#: Names a condition may use that read nothing: literals of the expression
-#: language. A condition made only of these is a switch, not a condition.
-EXPRESSION_LITERALS = {"true", "false", "null", "NaN", "Infinity"}
 
 MARKER = "SUBTOKEN_EXAMPLE"
 
@@ -404,14 +401,129 @@ def inspection_coverage_problems(workflow: dict, inputs: dict, everyday: dict) -
     return problems
 
 
-def is_switched_off(condition: object) -> bool:
-    """Is an `if:` a constant that does not let the job or step run?
+#: The tokens of a workflow expression this reads. Anything it cannot place
+#: makes the whole condition unknown, which is never reported.
+EXPRESSION_TOKEN = re.compile(
+    r"\s*(?:(&&|\|\||==|!=|<=|>=|<|>|!|\(|\)|\[|\]|,)|('(?:[^']|'')*')|"
+    r"(-?\d+(?:\.\d+)?)|([A-Za-z_][A-Za-z0-9_.*-]*))"
+)
 
-    `if: false` is the plain case. A condition that reads no context and calls
-    no function, such as `${{ false && true }}` or `0`, is a constant too, and
-    only the literal `true` among those lets anything run. A condition that
-    reads something (`matrix.load`, `needs.*.result`, `!cancelled()`) is left
-    alone: whether it holds is answered by the run.
+
+def condition_value(expression: str) -> bool | None:
+    """What a workflow condition evaluates to without reading any context.
+
+    True or False when the literals in it settle it, None when its value
+    depends on something only the run knows. `&&`, `||` and `!` follow the
+    expression language: `false && <anything>` is false, `true || <anything>`
+    is true, a number is truthy when non-zero and a string when non-empty. A
+    context, a function call or a comparison is unknown, and so is anything this
+    does not parse, so a condition it cannot read is never reported.
+    """
+    tokens: list[tuple[str, str]] = []
+    position = 0
+    while position < len(expression):
+        match = EXPRESSION_TOKEN.match(expression, position)
+        if not match or match.end() == position:
+            if expression[position:].strip():
+                return None
+            break
+        position = match.end()
+        operator, string, number, name = match.groups()
+        if operator:
+            tokens.append(("op", operator))
+        elif string is not None:
+            tokens.append(("lit", "1" if len(string) > 2 else ""))
+        elif number is not None:
+            tokens.append(("lit", "1" if float(number) != 0 else ""))
+        elif name in ("true", "false", "null", "NaN", "Infinity"):
+            tokens.append(("lit", "1" if name in ("true", "Infinity") else ""))
+        elif name:
+            tokens.append(("name", name))
+    index = 0
+
+    def peek() -> tuple[str, str] | None:
+        return tokens[index] if index < len(tokens) else None
+
+    def take() -> tuple[str, str]:
+        nonlocal index
+        index += 1
+        return tokens[index - 1]
+
+    def skip_balanced() -> None:
+        depth = 0
+        while peek() is not None:
+            kind, text = take()
+            if kind == "op" and text in "([":
+                depth += 1
+            elif kind == "op" and text in ")]":
+                depth -= 1
+                if depth == 0:
+                    return
+        raise ValueError("unbalanced")
+
+    def primary() -> bool | None:
+        token = peek()
+        if token is None:
+            raise ValueError("missing operand")
+        kind, text = take()
+        if kind == "op" and text == "(":
+            value = either()
+            if take() != ("op", ")"):
+                raise ValueError("unclosed")
+            return value
+        if kind == "lit":
+            return text == "1"
+        if kind == "name":
+            # A context read or a function call; its value is the run's.
+            while peek() in (("op", "("), ("op", "[")):
+                skip_balanced()
+            return None
+        raise ValueError(f"unexpected {text}")
+
+    def unary() -> bool | None:
+        if peek() == ("op", "!"):
+            take()
+            value = unary()
+            return None if value is None else not value
+        value = primary()
+        while peek() is not None and peek()[1] in ("==", "!=", "<", ">", "<=", ">="):
+            take()
+            primary()
+            value = None
+        return value
+
+    def both() -> bool | None:
+        values = [unary()]
+        while peek() == ("op", "&&"):
+            take()
+            values.append(unary())
+        if False in values:
+            return False
+        return True if all(values) else None
+
+    def either() -> bool | None:
+        values = [both()]
+        while peek() == ("op", "||"):
+            take()
+            values.append(both())
+        if True in values:
+            return True
+        return False if all(value is False for value in values) else None
+
+    try:
+        value = either()
+    except (ValueError, IndexError):
+        return None
+    return value if index == len(tokens) else None
+
+
+def is_switched_off(condition: object) -> bool:
+    """Is an `if:` a condition that can never let the job or step run?
+
+    `if: false` is the plain case. `${{ false && !cancelled() }}`, the usual way
+    to switch a job off while keeping its condition, is another: the literal
+    settles it whatever the rest reads. A condition whose value depends on the
+    run (`matrix.load`, `needs.*.result`, `!cancelled()`) is left alone.
     """
     if condition is None or condition is True:
         return False
@@ -421,12 +533,7 @@ def is_switched_off(condition: object) -> bool:
     wrapped = re.fullmatch(r"\$\{\{(.*)\}\}", expression, re.DOTALL)
     if wrapped:
         expression = wrapped.group(1).strip()
-    if expression == "true":
-        return False
-    # Quoted strings are literals too; take them out before looking for names.
-    unquoted = re.sub(r"'(?:[^']|'')*'", "", expression)
-    names = re.findall(r"[A-Za-z_][A-Za-z0-9_.*-]*", unquoted)
-    return not any(name not in EXPRESSION_LITERALS for name in names)
+    return condition_value(expression) is False
 
 
 def continues_on_error(value: object) -> bool:
@@ -461,6 +568,23 @@ def disabled_inspection_problems(workflow: dict) -> list[str]:
                     f"branch the build runs"
                 )
             continue
+        if job_name == UPLOAD_CHECK_JOB:
+            needs = job.get("needs") or []
+            needs = [needs] if isinstance(needs, str) else list(needs)
+            if not {BUILD_JOB, EVERYDAY_BUILD_JOB} <= set(needs):
+                problems.append(
+                    f"{REHEARSAL.name}'s `{UPLOAD_CHECK_JOB}` job needs {needs}; it has to need "
+                    f"both `{BUILD_JOB}` and `{EVERYDAY_BUILD_JOB}`, or it can list the "
+                    f"artifacts before they are uploaded"
+                )
+            if not any(
+                isinstance(step, dict) and "--uploaded-artifacts" in str(step.get("run", ""))
+                for step in job.get("steps") or []
+            ):
+                problems.append(
+                    f"{REHEARSAL.name}'s `{UPLOAD_CHECK_JOB}` job has no step that runs this "
+                    f"script with --uploaded-artifacts, so it compares nothing"
+                )
         if is_switched_off(job.get("if")):
             problems.append(
                 f"{REHEARSAL.name}'s `{job_name}` job has `if: {job.get('if')}`, which never "
@@ -922,6 +1046,7 @@ docs:
             "no-network": inspection,
             "no-network-macos": tag_inspection,
             "every-upload-inspected": {
+                "needs": ["duckdb-stable-build", "duckdb-everyday-build"],
                 "if": "${{ !cancelled() && !contains(needs.*.result, 'failure') }}",
                 "steps": [{"name": "compare", "run": "check --uploaded-artifacts uploaded.txt"}],
             },
@@ -1067,10 +1192,35 @@ docs:
         "a workflow with no upload check is caught",
         any("no `every-upload-inspected` job" in p for p in rehearsal_problems(entry, no_upload_check)),
     )
+    for label, change, needle in (
+        ("an upload check that runs no comparison", {"steps": [{"run": "echo"}]}, "compares nothing"),
+        ("an upload check that does not wait for the builds", {"needs": "duckdb-stable-build"}, "has to need"),
+    ):
+        hollow = copy.deepcopy(agreeing)
+        hollow["jobs"]["every-upload-inspected"].update(change)
+        expect(f"{label} is caught", any(needle in p for p in rehearsal_problems(entry, hollow)))
     expect("`continue-on-error: false` is not reported", not continues_on_error(False))
     expect("`if: true` is not reported", not is_switched_off(True) and not is_switched_off("${{ true }}"))
     expect("`!cancelled()` is not a constant", not is_switched_off("${{ !cancelled() }}"))
-    expect("a quoted string is a literal", is_switched_off("${{ 'matrix.load' == 'x' }}"))
+    for condition, off in (
+        ("${{ false && matrix.load }}", True),
+        ("${{ false && !cancelled() && !contains(needs.*.result, 'failure') }}", True),
+        ("${{ matrix.load && (false) }}", True),
+        ("${{ !true }}", True),
+        ("0", True),
+        ("''", True),
+        ("${{ !false }}", False),
+        ("1", False),
+        ("${{ true || false }}", False),
+        ("${{ true || matrix.load }}", False),
+        ("${{ false || matrix.load }}", False),
+        ("matrix.load", False),
+        ("${{ github.ref == 'refs/tags/x' }}", False),
+        ("${{ startsWith(github.ref, 'refs/tags/') }}", False),
+        ("${{ needs['a-job'].result == 'success' }}", False),
+        ("${{ (false }}", False),
+    ):
+        expect(f"`if: {condition}` is read as {'off' if off else 'not off'}", is_switched_off(condition) == off)
 
     # The artifacts a run really uploaded, against the inspection jobs. This is
     # the half the pinned matrix cannot see: a platform the branch added.

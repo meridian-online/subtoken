@@ -553,7 +553,7 @@ def self_test() -> int:
             "subtoken_cache_stats(reset BOOLEAN)",
         ),
         (
-            "parameters in the wrong order are caught",
+            "an extra parameter is caught",
             good.replace("subtoken_embed(text VARCHAR)", "subtoken_embed(text VARCHAR, n INTEGER)"),
             "n INTEGER",
         ),
@@ -578,6 +578,7 @@ def self_test() -> int:
         ("either overload matches", "| `f(a INTEGER)` | `BIGINT` | x |\n", True),
         ("a STRUCT parameter is one item", "| `f(a VARCHAR, b STRUCT(x INTEGER, y INTEGER))` | `BIGINT` | x |\n", True),
         ("an overload's types mixed with another's are caught", "| `f(a VARCHAR)` | `BIGINT` | x |\n", False),
+        ("parameters in the wrong order are caught", "| `f(b STRUCT(x INTEGER, y INTEGER), a VARCHAR)` | `BIGINT` | x |\n", False),
     ):
         # Only the call is judged here: the STRUCT the row writes is also read as a
         # documented return type, which none of these registers.
