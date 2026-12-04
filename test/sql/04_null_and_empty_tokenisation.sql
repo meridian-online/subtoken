@@ -56,3 +56,36 @@ SELECT must('the NULL row is NULL and its neighbours are untouched',
 
 SELECT must('every non-NULL row has the full width',
     (SELECT count(*) FROM embedded WHERE vec IS NOT NULL AND len(vec) <> (SELECT n FROM width)) = 0);
+
+-- subtoken_is_truncated over a nullable column. The constant
+-- subtoken_is_truncated(NULL) only ever probes the first row of the first
+-- chunk, so a writer that marked NULL there alone would answer false for every
+-- later NULL and count a missing description as a complete one. The NULLs here
+-- sit after the first row, between rows of both verdicts, and in a later chunk:
+-- DuckDB's standard vector size is 2048 rows, and the scan below is 5,000.
+CREATE TABLE nullable_descriptions AS
+    SELECT i,
+           CASE WHEN i % 7 = 3 THEN CAST(NULL AS VARCHAR)
+                WHEN i % 7 = 5 THEN repeat('ok ', 600) || 'marker'
+                WHEN i % 7 = 6 THEN ''
+                ELSE 'a regional commercial lender'
+           END AS s
+    FROM range(5000) r(i);
+
+CREATE TABLE nullable_verdicts AS
+    SELECT i, s, subtoken_is_truncated(s) AS clipped FROM nullable_descriptions;
+
+SELECT must('the first row is not NULL, so the constant probe above is not what this tests',
+    (SELECT s FROM nullable_descriptions WHERE i = 0) IS NOT NULL);
+SELECT must('there are NULL rows past the first chunk',
+    (SELECT count(*) FROM nullable_descriptions WHERE s IS NULL AND i >= 2048) > 0);
+SELECT must('every NULL row is reported NULL, not false',
+    (SELECT count(*) FROM nullable_verdicts WHERE s IS NULL AND clipped IS NOT NULL) = 0);
+SELECT must('no non-NULL row is reported NULL',
+    (SELECT count(*) FROM nullable_verdicts WHERE s IS NOT NULL AND clipped IS NULL) = 0);
+SELECT must('each non-NULL row carries its own verdict either side of a NULL',
+    (SELECT count(*) FROM nullable_verdicts WHERE s IS NOT NULL
+       AND clipped <> (i % 7 = 5)) = 0);
+SELECT must('a count of complete descriptions leaves the missing ones out',
+    (SELECT count(*) FROM nullable_verdicts WHERE NOT clipped)
+    = (SELECT count(*) FROM nullable_descriptions WHERE s IS NOT NULL AND i % 7 <> 5));
