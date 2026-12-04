@@ -36,10 +36,10 @@ extension:
 
 repo:
   github: meridian-online/subtoken
-  ref: a0aa1d802ab3a6fdea67b4ec5453f6e916863bc0
+  ref: 2adaa191c6f5d870de5c4ee7291844679317d2ec
   # The registry builds `ref_next` against the next DuckDB release before it
   # ships; without it that build skips and passes having built nothing.
-  ref_next: a0aa1d802ab3a6fdea67b4ec5453f6e916863bc0
+  ref_next: 2adaa191c6f5d870de5c4ee7291844679317d2ec
   # DuckDB 1.5.6 builds from `variegata`: the commit the v1 build was already
   # published from, which targets the v1 C API. A build from `ref` would not
   # load on 1.5.
