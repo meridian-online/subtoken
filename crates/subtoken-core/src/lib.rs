@@ -186,8 +186,9 @@ pub fn catalogue() -> Result<ModelRow, String> {
     })
 }
 
-/// Whether [`embed`] discarded content of `text`: it pooled fewer ids than the
-/// whole of `text` would have given it, so the vector it returns does not
+/// Whether [`embed`] discarded content of `text`: the ids it pooled are not
+/// the ids the whole of `text` would have given it (fewer of them, or a word
+/// the cut split into a different token), so the vector it returns does not
 /// reflect all of `text`.
 ///
 /// Not cached, and not always cheaper than an encode. It tokenises without

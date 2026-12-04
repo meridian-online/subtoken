@@ -116,8 +116,9 @@ pub struct Model {
 /// cosine of 0.999994 — a difference that reads as rounding.
 ///
 /// What is left for this type is the question upstream does not answer: given
-/// a text, did the pipeline pool fewer ids than the whole text would have
-/// given? `encode_with_args` performs two cuts when asked for at most
+/// a text, did the pipeline pool other ids than the whole text would have
+/// given: fewer of them, or a word the character cut split into a different
+/// token? `encode_with_args` performs two cuts when asked for at most
 /// `max_tokens` ids — first a **character** pre-cut of the raw string to
 /// `max_tokens * median_token_length` characters, a performance guard so an
 /// arbitrarily long text is not tokenised in full only to be thrown away, and
@@ -211,8 +212,9 @@ impl Truncation {
         ids
     }
 
-    /// True if [`Model::embed`] pooled fewer ids for `text` than the whole of
-    /// `text` would have given it.
+    /// True if [`Model::embed`] pooled other ids for `text` than the whole of
+    /// `text` would have given it: fewer of them, or as many with one changed,
+    /// as when the character cut leaves `plane` of `planet`.
     ///
     /// Not "did a cut fire" — the character cut fires for any text over
     /// `max_tokens * median_token_length` characters whether or not a single
@@ -342,8 +344,10 @@ impl Model {
     }
 
     /// Whether embedding `text` discards content: [`Model::embed`] pooled
-    /// fewer ids than the whole of `text` would have given it, so the excess
-    /// never reached the mean.
+    /// other ids than the whole of `text` would have given it, so part of
+    /// `text` never reached the mean. Usually that is fewer ids; a character
+    /// cut inside a word can also leave as many ids with the last one
+    /// changed.
     ///
     /// The vector `embed` returns is full width and unit norm whether or not
     /// this is true — nothing about it says content was dropped, which is the
