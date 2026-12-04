@@ -28,9 +28,13 @@ WHAT IS ASSERTED, for every scanned file
     2. The return type it gives each function is the one the catalog reports. A
        STRUCT is written without field types, so those two are compared on field
        names in order; everything else is compared literally.
-    3. Every `STRUCT(...)` written anywhere else in the file — in prose, in a
+    3. The parameters it writes in each call, `name TYPE` in order, are the
+       parameter names and types of one of that function's registered overloads.
+       A row showing `subtoken_embed()` with no argument, or `subtoken_embed(text
+       TEXT)`, is a signature nobody can call as written.
+    4. Every `STRUCT(...)` written anywhere else in the file — in prose, in a
        doc comment — also matches a registered signature.
-    4. The file is present and does write a function table. A scan that reports
+    5. The file is present and does write a function table. A scan that reports
        clean because it found nothing to read is not a scan.
 
 WHAT IS ASSERTED ABOUT THE DOCS
@@ -42,7 +46,9 @@ WHAT IS ASSERTED ABOUT THE DOCS
 
 WHAT IS NOT ASSERTED
     Behaviour. This says the docs describe the registered surface; whether that
-    surface does anything is `test/sql/`.
+    surface does anything is `test/sql/`. Nor are calls written in prose outside
+    a function-table row, such as `subtoken_embed(text)` in a description: only a
+    table row claims to be the signature.
 
 Needs the duckdb CLI and a packaged extension. Stdlib only.
 
@@ -84,20 +90,24 @@ UNIT_SEPARATOR = "\x1f"
 #: What the catalog reports for a function: description, examples, categories.
 CatalogDocs = tuple[str, list[str], list[str]]
 
+#: One overload's parameters as `name TYPE` strings, in order.
+Signature = tuple[str, ...]
+
 #: A `STRUCT(...)` signature as DuckDB writes it: `name TYPE, name TYPE`.
 CATALOG_STRUCT = re.compile(r"^STRUCT\((.*)\)$", re.DOTALL)
 
 #: A row of a documented function table — the call, then the return type. The
 #: optional `//!` is a Rust module doc's; the leading whitespace is the indent a
 #: YAML block scalar puts on every line of `description.yml`'s page.
-DOCUMENTED_ROW = re.compile(r"^\s*(?://!\s*)?\|\s*`(\w+)\([^`]*\)`\s*\|\s*`([^`]+)`\s*\|")
+DOCUMENTED_ROW = re.compile(r"^\s*(?://!\s*)?\|\s*`(\w+)\(([^`]*)\)`\s*\|\s*`([^`]+)`\s*\|")
 
 
 def catalog(
     duckdb: str, extension: pathlib.Path
-) -> tuple[dict[str, str], dict[str, CatalogDocs]]:
-    """What the loaded extension registers: return types, and descriptions with
-    examples and categories, each keyed by function name."""
+) -> tuple[dict[str, str], dict[str, CatalogDocs], dict[str, set[Signature]]]:
+    """What the loaded extension registers: return types, descriptions with
+    examples and categories, and each overload's parameters, keyed by function
+    name."""
     with tempfile.TemporaryDirectory() as workdir:
         work = pathlib.Path(workdir)
         extensions = work / "extensions"
@@ -109,7 +119,10 @@ LOAD '{extension}';
 SELECT function_name || chr(9) || return_type || chr(9) || coalesce(description, '')
        || chr(9) || array_to_string(examples, chr(31))
        || chr(9) || array_to_string(categories, chr(31))
-FROM (SELECT DISTINCT function_name, return_type, description, examples, categories
+       || chr(9) || array_to_string(parameters, chr(31))
+       || chr(9) || array_to_string(parameter_types, chr(31))
+FROM (SELECT DISTINCT function_name, return_type, description, examples, categories,
+             parameters, parameter_types
       FROM duckdb_functions()
       WHERE function_name NOT IN (SELECT function_name FROM before))
 ORDER BY function_name;
@@ -127,11 +140,18 @@ ORDER BY function_name;
 
     found = {}
     docs = {}
+    signatures: dict[str, set[Signature]] = {}
     for line in completed.stdout.splitlines():
         if "\t" not in line:
             continue
-        name, return_type, description, examples, categories = line.split("\t", 4)
+        name, return_type, description, examples, categories, names, types = line.split("\t", 6)
         found[name.strip()] = return_type.strip()
+        signatures.setdefault(name.strip(), set()).add(
+            catalog_signature(
+                [item for item in names.split(UNIT_SEPARATOR) if item],
+                [item for item in types.split(UNIT_SEPARATOR) if item],
+            )
+        )
         docs[name.strip()] = (
             description,
             [item for item in examples.split(UNIT_SEPARATOR) if item],
@@ -139,7 +159,36 @@ ORDER BY function_name;
         )
     if not found:
         raise SystemExit("the catalog delta is empty; the extension registered nothing")
-    return found, docs
+    return found, docs, signatures
+
+
+def catalog_signature(names: list[str], types: list[str]) -> Signature:
+    """One overload's parameters as the docs write them: `name TYPE`, in order."""
+    if len(names) != len(types):
+        raise SystemExit(f"the catalog gave parameters {names} but parameter types {types}")
+    return tuple(f"{name} {kind}" for name, kind in zip(names, types))
+
+
+def split_top_level(text: str) -> list[str]:
+    """Split on the commas that are not inside parentheses, so a `STRUCT(a X, b
+    Y)` parameter type stays one item."""
+    items, depth, current = [], 0, []
+    for char in text:
+        if char == "," and depth == 0:
+            items.append("".join(current))
+            current = []
+            continue
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        current.append(char)
+    items.append("".join(current))
+    return items
+
+
+def documented_signature(parameters: str) -> Signature:
+    """The parameters a table row writes in its call, normalised like the catalog's."""
+    return tuple(
+        " ".join(item.split()) for item in split_top_level(parameters) if item.strip()
+    )
 
 
 def docs_table(lib_rs: str) -> dict[str, tuple[str, str, str]]:
@@ -232,13 +281,14 @@ def documented_struct_fields(text: str) -> list[list[str]]:
     return signatures
 
 
-def documented_rows(text: str) -> list[tuple[str, str]]:
-    """(function name, written return type) for every function-table row."""
+def documented_rows(text: str) -> list[tuple[str, Signature, str]]:
+    """(function name, written parameters, written return type) for every
+    function-table row."""
     rows = []
     for line in text.splitlines():
         match = DOCUMENTED_ROW.match(line)
         if match:
-            rows.append((match.group(1), match.group(2)))
+            rows.append((match.group(1), documented_signature(match.group(2)), match.group(3)))
     return rows
 
 
@@ -264,7 +314,12 @@ def doc_comment_lines(text: str) -> str:
     )
 
 
-def file_problems(relative: str, text: str, registered: dict[str, str]) -> list[str]:
+def file_problems(
+    relative: str,
+    text: str,
+    registered: dict[str, str],
+    signatures: dict[str, set[Signature]],
+) -> list[str]:
     """Everything a scanned file says about the surface that the catalog denies."""
     struct_fields = {
         name: fields
@@ -295,19 +350,27 @@ def file_problems(relative: str, text: str, registered: dict[str, str]) -> list[
         )
         return problems
 
-    for name, written in rows:
+    for name, parameters, written in rows:
         if name not in registered:
             problems.append(
                 f"{relative}'s function table names {name}(), which the catalog has not. "
                 f"Registered: {sorted(registered)}"
             )
-        elif not return_types_agree(written, registered[name]):
+            continue
+        if not return_types_agree(written, registered[name]):
             problems.append(
                 f"{relative} gives {name}() the return type `{written}`, but the loaded "
                 f"catalog reports `{registered[name]}`"
             )
+        overloads = signatures.get(name, set())
+        if parameters not in overloads:
+            problems.append(
+                f"{relative} writes the call {name}({', '.join(parameters)}), but the loaded "
+                f"catalog registers "
+                + " or ".join(f"{name}({', '.join(overload)})" for overload in sorted(overloads))
+            )
 
-    omitted = set(registered) - {name for name, _ in rows}
+    omitted = set(registered) - {name for name, _, _ in rows}
     if omitted:
         problems.append(
             f"{relative}'s function table omits registered functions: {sorted(omitted)}"
@@ -351,9 +414,9 @@ def self_test() -> int:
     )
     rows = documented_rows(three_spellings)
     if rows != [
-        ("subtoken_embed", "FLOAT[]"),
-        ("subtoken_version", "VARCHAR"),
-        ("subtoken_cache_clear", "BIGINT"),
+        ("subtoken_embed", ("text VARCHAR",), "FLOAT[]"),
+        ("subtoken_version", (), "VARCHAR"),
+        ("subtoken_cache_clear", (), "BIGINT"),
     ]:
         print(f"self-test FAILED: the row parser gave {rows}", file=sys.stderr)
         return 1
@@ -389,7 +452,8 @@ def self_test() -> int:
         'let t = "STRUCT (a, b)";\n'
     )
     code_problems = file_problems("lib.rs", code_and_prose + "//! | `f()` | `BIGINT` | x |\n",
-                                  {"f": "BIGINT", "g": "STRUCT(hits BIGINT, misses BIGINT)"})
+                                  {"f": "BIGINT", "g": "STRUCT(hits BIGINT, misses BIGINT)"},
+                                  {"f": {()}, "g": {()}})
     if any("STRUCT(a, b)" in problem or "STRUCT({})" in problem for problem in code_problems):
         print(f"self-test FAILED: STRUCT in code was read as documentation — {code_problems}", file=sys.stderr)
         return 1
@@ -440,6 +504,7 @@ def self_test() -> int:
 
     # And the per-file comparison, each defect planted in turn.
     truth = {"subtoken_embed": "FLOAT[]", "subtoken_cache_stats": "STRUCT(hits BIGINT, misses BIGINT)"}
+    truth_signatures = {"subtoken_embed": {("text VARCHAR",)}, "subtoken_cache_stats": {()}}
     good = (
         "| `subtoken_embed(text VARCHAR)` | `FLOAT[]` | the vector |\n"
         "| `subtoken_cache_stats()` | `STRUCT(hits, misses)` | the cache |\n"
@@ -467,8 +532,38 @@ def self_test() -> int:
             "embed_all",
         ),
         ("a file with no table row is caught", "prose only\n", "no function-table row"),
+        (
+            "a dropped parameter is caught",
+            good.replace("subtoken_embed(text VARCHAR)", "subtoken_embed()"),
+            "writes the call subtoken_embed()",
+        ),
+        (
+            "a wrong parameter type is caught",
+            good.replace("subtoken_embed(text VARCHAR)", "subtoken_embed(text TEXT)"),
+            "subtoken_embed(text TEXT)",
+        ),
+        (
+            "a renamed parameter is caught",
+            good.replace("subtoken_embed(text VARCHAR)", "subtoken_embed(input VARCHAR)"),
+            "subtoken_embed(input VARCHAR)",
+        ),
+        (
+            "an invented parameter is caught",
+            good.replace("subtoken_cache_stats()", "subtoken_cache_stats(reset BOOLEAN)"),
+            "subtoken_cache_stats(reset BOOLEAN)",
+        ),
+        (
+            "parameters in the wrong order are caught",
+            good.replace("subtoken_embed(text VARCHAR)", "subtoken_embed(text VARCHAR, n INTEGER)"),
+            "n INTEGER",
+        ),
+        (
+            "extra spaces inside a call are not a difference",
+            good.replace("subtoken_embed(text VARCHAR)", "subtoken_embed( text  VARCHAR )"),
+            None,
+        ),
     ):
-        found = file_problems("a_file", text, truth)
+        found = file_problems("a_file", text, truth, truth_signatures)
         if needle is None:
             if found:
                 print(f"self-test FAILED: {label} — got {found}", file=sys.stderr)
@@ -477,11 +572,32 @@ def self_test() -> int:
             print(f"self-test FAILED: {label} — got {found}", file=sys.stderr)
             return 1
 
+    # One overload of several is enough, and a STRUCT parameter stays one item.
+    overloaded = {"f": {("a INTEGER",), ("a VARCHAR", "b STRUCT(x INTEGER, y INTEGER)")}}
+    for label, row, clean in (
+        ("either overload matches", "| `f(a INTEGER)` | `BIGINT` | x |\n", True),
+        ("a STRUCT parameter is one item", "| `f(a VARCHAR, b STRUCT(x INTEGER, y INTEGER))` | `BIGINT` | x |\n", True),
+        ("an overload's types mixed with another's are caught", "| `f(a VARCHAR)` | `BIGINT` | x |\n", False),
+    ):
+        # Only the call is judged here: the STRUCT the row writes is also read as a
+        # documented return type, which none of these registers.
+        call_problems = [
+            problem
+            for problem in file_problems("a_file", row, {"f": "BIGINT"}, overloaded)
+            if "writes the call" in problem
+        ]
+        if (call_problems == []) != clean:
+            print(f"self-test FAILED: {label}", file=sys.stderr)
+            return 1
+    if catalog_signature(["text"], ["VARCHAR"]) != documented_signature("text VARCHAR"):
+        print("self-test FAILED: the catalog and the docs spell one signature differently", file=sys.stderr)
+        return 1
+
     print(
         "self-test ok: the catalog parser reads a STRUCT and rejects a scalar, the row parser "
         "reads all three spellings of a table row and not prose, DOUBLE[] does not compare equal "
-        "to FLOAT[], and a wrong type, a renamed field, an omitted function, an invented one and "
-        "an empty table are each reported"
+        "to FLOAT[], and a wrong type, a renamed field, an omitted function, an invented one, "
+        "an empty table and a call written with the wrong parameters are each reported"
     )
     return 0
 
@@ -508,7 +624,7 @@ def main() -> int:
         return 2
 
     extension = args.extension.resolve()
-    registered, reported_docs = catalog(duckdb, extension)
+    registered, reported_docs, signatures = catalog(duckdb, extension)
 
     problems: list[str] = []
     rows_read = 0
@@ -523,7 +639,7 @@ def main() -> int:
             continue
         text = path.read_text()
         rows_read += len(documented_rows(text))
-        problems += file_problems(relative, text, registered)
+        problems += file_problems(relative, text, registered, signatures)
 
     lib_rs = (REPO_ROOT / "crates/subtoken-duckdb/src/lib.rs").read_text()
     table = docs_table(lib_rs)
@@ -540,7 +656,7 @@ def main() -> int:
     print(
         f"ok: {len(registered)} registered functions, and the {rows_read} function-table rows "
         f"written across {len(SCANNED)} files — {', '.join(SCANNED)} — name them all, with the "
-        f"return types the loaded catalog reports; the catalog carries the {len(table)} DOCS "
+        f"parameters and return types the loaded catalog reports; the catalog carries the {len(table)} DOCS "
         f"entries' description, example and category, and every example runs"
     )
     return 0

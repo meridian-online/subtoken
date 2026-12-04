@@ -41,7 +41,17 @@ It also holds the distribution workflow's inspection jobs to the platforms that
 workflow builds: an arch that survives the exclusions and opt-ins has to have an
 entry there, and that entry has to load the artifact or say what stops it.
 Reading a binary's trailer and its imports is not running it, and an artifact
-that builds, stamps and imports correctly can still refuse to `LOAD`.
+that builds, stamps and imports correctly can still refuse to `LOAD`. An
+inspection job, or a step of one, that is switched off by a constant `if:` or
+carries `continue-on-error` is reported too: its entries would otherwise be
+counted as inspected while nothing looked, or while what it found could not
+fail the run.
+
+The platform list above comes from the submodule's distribution matrix, at the
+commit this tree pins, while the build calls the reusable workflow at a branch.
+So the distribution workflow's `every-upload-inspected` job runs this script
+with `--uploaded-artifacts`: it lists the artifacts the run really uploaded and
+fails when one has no entry in an inspection job that run starts.
 
 `--require-complete` turns an absent input from a named skip into a failure. The
 distribution matrix arrives through a submodule and `make check` is documented
@@ -80,6 +90,13 @@ EVERYDAY_BUILD_JOB = "duckdb-everyday-build"
 INSPECTION_JOB = "no-network"
 #: The job that looks at the artifacts only the tag's build makes.
 TAG_INSPECTION_JOB = "no-network-macos"
+#: The job that compares the artifacts a run really uploaded with the
+#: inspection jobs' lists, at run time, from the build that ran.
+UPLOAD_CHECK_JOB = "every-upload-inspected"
+
+#: Names a condition may use that read nothing: literals of the expression
+#: language. A condition made only of these is a switch, not a condition.
+EXPRESSION_LITERALS = {"true", "false", "null", "NaN", "Infinity"}
 
 MARKER = "SUBTOKEN_EXAMPLE"
 
@@ -257,6 +274,13 @@ def built_platforms(excluded: str, opted_in: str) -> set[str] | None:
     It assumes `reduced_ci_mode: 'disabled'`, which `rehearsal_problems`
     requires of the build job: the default, `auto`, drops arm64 builds on pull
     requests, and the set below would then name artifacts nobody uploaded.
+
+    The matrix read here is the submodule's, at the commit this tree pins. The
+    build calls the reusable workflow at a branch, which moves, so a platform
+    added upstream after the pin is built and uploaded without appearing here.
+    That gap is closed at run time, not here: the `every-upload-inspected` job
+    lists what the run really uploaded and `uploaded_artifact_problems` holds
+    it to the inspection jobs.
     """
     entries = matrix_entries()
     if entries is None:
@@ -378,6 +402,144 @@ def inspection_coverage_problems(workflow: dict, inputs: dict, everyday: dict) -
                 f"configuration does not build — the download step would find no artifact"
             )
     return problems
+
+
+def is_switched_off(condition: object) -> bool:
+    """Is an `if:` a constant that does not let the job or step run?
+
+    `if: false` is the plain case. A condition that reads no context and calls
+    no function, such as `${{ false && true }}` or `0`, is a constant too, and
+    only the literal `true` among those lets anything run. A condition that
+    reads something (`matrix.load`, `needs.*.result`, `!cancelled()`) is left
+    alone: whether it holds is answered by the run.
+    """
+    if condition is None or condition is True:
+        return False
+    if condition is False:
+        return True
+    expression = str(condition).strip()
+    wrapped = re.fullmatch(r"\$\{\{(.*)\}\}", expression, re.DOTALL)
+    if wrapped:
+        expression = wrapped.group(1).strip()
+    if expression == "true":
+        return False
+    # Quoted strings are literals too; take them out before looking for names.
+    unquoted = re.sub(r"'(?:[^']|'')*'", "", expression)
+    names = re.findall(r"[A-Za-z_][A-Za-z0-9_.*-]*", unquoted)
+    return not any(name not in EXPRESSION_LITERALS for name in names)
+
+
+def continues_on_error(value: object) -> bool:
+    """Is `continue-on-error` set to anything but false?
+
+    An expression counts: a failure it lets through on some runs is one the
+    inspection reports green on those runs.
+    """
+    return value is not None and value is not False and str(value).strip().lower() != "false"
+
+
+def disabled_inspection_problems(workflow: dict) -> list[str]:
+    """An inspection job, or one of its steps, that cannot fail the run.
+
+    The coverage check counts the entries in each inspection job's matrix. A job
+    that carries `if: false`, or `continue-on-error`, still has those entries,
+    and every one of them would be counted as inspected while nothing looked at
+    the artifact or while what it found could not redden the run. The same holds
+    for a step: a switched-off step, or one whose failure is ignored, is a check
+    that reports clean without asking.
+    """
+    jobs = workflow.get("jobs") or {}
+    problems = []
+    for job_name in (INSPECTION_JOB, TAG_INSPECTION_JOB, UPLOAD_CHECK_JOB):
+        job = jobs.get(job_name)
+        if not isinstance(job, dict):
+            if job_name == UPLOAD_CHECK_JOB:
+                problems.append(
+                    f"{REHEARSAL.name} has no `{UPLOAD_CHECK_JOB}` job, so nothing compares the "
+                    f"artifacts a run really uploads with the inspection jobs' lists; the "
+                    f"platform list read here comes from the pinned submodule, not from the "
+                    f"branch the build runs"
+                )
+            continue
+        if is_switched_off(job.get("if")):
+            problems.append(
+                f"{REHEARSAL.name}'s `{job_name}` job has `if: {job.get('if')}`, which never "
+                f"lets it run; its entries would be counted as inspected while nothing looks"
+            )
+        if continues_on_error(job.get("continue-on-error")):
+            problems.append(
+                f"{REHEARSAL.name}'s `{job_name}` job has `continue-on-error: "
+                f"{job.get('continue-on-error')}`, so what it finds cannot fail the run"
+            )
+        for index, step in enumerate(job.get("steps") or [], start=1):
+            if not isinstance(step, dict):
+                continue
+            label = step.get("name") or step.get("uses") or f"step {index}"
+            if is_switched_off(step.get("if")):
+                problems.append(
+                    f"{REHEARSAL.name}'s `{job_name}` step `{label}` has `if: {step.get('if')}`, "
+                    f"which never lets it run"
+                )
+            if continues_on_error(step.get("continue-on-error")):
+                problems.append(
+                    f"{REHEARSAL.name}'s `{job_name}` step `{label}` has `continue-on-error: "
+                    f"{step.get('continue-on-error')}`, so its failure cannot fail the run"
+                )
+    return problems
+
+
+def inspected_platforms(workflow: dict, tag: bool) -> set[str]:
+    """The platforms a run's inspection jobs download: both jobs on a tag, else one."""
+    jobs = workflow.get("jobs") or {}
+    names = (INSPECTION_JOB, TAG_INSPECTION_JOB) if tag else (INSPECTION_JOB,)
+    found = set()
+    for job_name in names:
+        job = jobs.get(job_name) or {}
+        include = ((job.get("strategy") or {}).get("matrix") or {}).get("include") or []
+        found |= {str(entry.get("duckdb_arch")) for entry in include}
+    return found
+
+
+def uploaded_artifact_problems(
+    workflow: dict, artifact_names: list[str], extension_name: str, duckdb_version: str, tag: bool
+) -> list[str]:
+    """Every extension artifact this run uploaded has an inspection entry that runs.
+
+    The names come from the run itself, so this reads the platforms the branch
+    the build calls really built, where `built_platforms` reads the pinned
+    submodule. An artifact under the extension's name that does not have the
+    expected shape is reported rather than skipped, because a renamed artifact
+    is one the inspection jobs' downloads would not find either.
+    """
+    prefix = f"{extension_name}-"
+    shape = re.compile(rf"{re.escape(extension_name)}-{re.escape(duckdb_version)}-extension-(\w+)")
+    problems = []
+    uploaded = set()
+    for name in artifact_names:
+        name = name.strip()
+        if not name.startswith(prefix):
+            continue
+        match = shape.fullmatch(name)
+        if match is None:
+            problems.append(
+                f"the run uploaded {name!r}, which is not `{extension_name}-{duckdb_version}-"
+                f"extension-<platform>`; no inspection job downloads it"
+            )
+            continue
+        uploaded.add(match.group(1))
+    if not uploaded and not problems:
+        problems.append(
+            f"the run uploaded no `{extension_name}-{duckdb_version}-extension-*` artifact; a "
+            f"comparison with nothing reports clean for having nothing to read"
+        )
+    inspected = inspected_platforms(workflow, tag)
+    for arch in sorted(uploaded - inspected):
+        problems.append(
+            f"the run built and uploaded {arch}, and no inspection job this run starts has an "
+            f"entry for it — the branch the build calls has a platform the pinned matrix does "
+            f"not, and that artifact would be published with nothing having looked at it"
+        )
+    return problems + disabled_inspection_problems(workflow)
 
 
 def everyday_build_problems(workflow: dict, inputs: dict) -> list[str]:
@@ -504,6 +666,7 @@ def rehearsal_problems(descriptor: dict, workflow: dict | None) -> list[str]:
     everyday = ((workflow.get("jobs") or {}).get(EVERYDAY_BUILD_JOB) or {}).get("with") or {}
     if everyday:
         problems += inspection_coverage_problems(workflow, inputs, everyday)
+    problems += disabled_inspection_problems(workflow)
 
     return problems
 
@@ -717,7 +880,7 @@ docs:
             "opt_in_platforms": "osx_amd64",
         }
     }
-    inspection = {
+    inspection: dict = {
         "strategy": {
             "matrix": {
                 "include": [
@@ -758,6 +921,10 @@ docs:
             },
             "no-network": inspection,
             "no-network-macos": tag_inspection,
+            "every-upload-inspected": {
+                "if": "${{ !cancelled() && !contains(needs.*.result, 'failure') }}",
+                "steps": [{"name": "compare", "run": "check --uploaded-artifacts uploaded.txt"}],
+            },
         },
     }
     expect("an agreeing rehearsal reports nothing", rehearsal_problems(entry, agreeing) == [])
@@ -868,6 +1035,92 @@ docs:
             "a platform every push builds but only a tag inspects is caught",
             any("but it belongs in `no-network`" in problem for problem in rehearsal_problems(entry, tag_only)),
         )
+
+    # An inspection job, or a step of one, that cannot fail the run. Each keeps
+    # its matrix entries, so the coverage check above counts them as inspected.
+    inspection["steps"] = [
+        {"name": "inspect", "run": "check"},
+        {"name": "load", "if": "matrix.load", "run": "load"},
+    ]
+    expect("a step conditioned on the matrix is not reported", rehearsal_problems(entry, agreeing) == [])
+    for label, job_name, change, needle in (
+        ("`if: false` on the inspection job", "no-network", {"if": False}, "never lets it run"),
+        ("`if: ${{ false }}` on the tag's inspection job", "no-network-macos", {"if": "${{ false }}"}, "never lets it run"),
+        ("a constant expression on the inspection job", "no-network", {"if": "${{ false && true }}"}, "never lets it run"),
+        ("`continue-on-error` on the inspection job", "no-network", {"continue-on-error": True}, "cannot fail the run"),
+        ("`continue-on-error` as an expression", "no-network", {"continue-on-error": "${{ matrix.load }}"}, "cannot fail the run"),
+        ("`if: false` on the upload check", "every-upload-inspected", {"if": "false"}, "never lets it run"),
+    ):
+        disabled = copy.deepcopy(agreeing)
+        disabled["jobs"][job_name].update(change)
+        expect(f"{label} is caught", any(needle in p for p in rehearsal_problems(entry, disabled)))
+    for label, change, needle in (
+        ("a step with `if: false`", {"if": False}, "never lets it run"),
+        ("a step with `continue-on-error: true`", {"continue-on-error": True}, "cannot fail the run"),
+    ):
+        disabled = copy.deepcopy(agreeing)
+        disabled["jobs"]["no-network"]["steps"][0].update(change)
+        expect(f"{label} is caught", any(needle in p for p in rehearsal_problems(entry, disabled)))
+    no_upload_check = copy.deepcopy(agreeing)
+    del no_upload_check["jobs"]["every-upload-inspected"]
+    expect(
+        "a workflow with no upload check is caught",
+        any("no `every-upload-inspected` job" in p for p in rehearsal_problems(entry, no_upload_check)),
+    )
+    expect("`continue-on-error: false` is not reported", not continues_on_error(False))
+    expect("`if: true` is not reported", not is_switched_off(True) and not is_switched_off("${{ true }}"))
+    expect("`!cancelled()` is not a constant", not is_switched_off("${{ !cancelled() }}"))
+    expect("a quoted string is a literal", is_switched_off("${{ 'matrix.load' == 'x' }}"))
+
+    # The artifacts a run really uploaded, against the inspection jobs. This is
+    # the half the pinned matrix cannot see: a platform the branch added.
+    everyday_uploads = [
+        "subtoken-v2.0.0-extension-linux_amd64",
+        "subtoken-v2.0.0-extension-linux_arm64",
+        "subtoken-v2.0.0-extension-windows_amd64",
+        "some-other-artifact",
+    ]
+    expect(
+        "an everyday run that uploads what it inspects reports nothing",
+        uploaded_artifact_problems(agreeing, everyday_uploads, "subtoken", "v2.0.0", tag=False) == [],
+    )
+    expect(
+        "a platform the branch added is caught",
+        any(
+            "uploaded windows_arm64" in p
+            for p in uploaded_artifact_problems(
+                agreeing, everyday_uploads + ["subtoken-v2.0.0-extension-windows_arm64"], "subtoken", "v2.0.0", tag=False
+            )
+        ),
+    )
+    tag_uploads = everyday_uploads + ["subtoken-v2.0.0-extension-osx_amd64", "subtoken-v2.0.0-extension-osx_arm64"]
+    expect(
+        "a tag run's macOS uploads count the tag's inspection job",
+        uploaded_artifact_problems(agreeing, tag_uploads, "subtoken", "v2.0.0", tag=True) == [],
+    )
+    expect(
+        "but an everyday run's do not",
+        any("uploaded osx_arm64" in p for p in uploaded_artifact_problems(agreeing, tag_uploads, "subtoken", "v2.0.0", tag=False)),
+    )
+    expect(
+        "an artifact under the extension's name in another shape is caught",
+        any(
+            "subtoken-v2.0.0-extension-linux_amd64-debug" in p
+            for p in uploaded_artifact_problems(
+                agreeing, everyday_uploads + ["subtoken-v2.0.0-extension-linux_amd64-debug"], "subtoken", "v2.0.0", tag=False
+            )
+        ),
+    )
+    expect(
+        "a run that uploaded nothing is caught",
+        any("uploaded no" in p for p in uploaded_artifact_problems(agreeing, ["other"], "subtoken", "v2.0.0", tag=False)),
+    )
+    switched_off = copy.deepcopy(agreeing)
+    switched_off["jobs"]["no-network"]["if"] = False
+    expect(
+        "and the upload check reports a switched-off inspection job too",
+        any("never lets it run" in p for p in uploaded_artifact_problems(switched_off, everyday_uploads, "subtoken", "v2.0.0", tag=False)),
+    )
 
     # An absent workflow file. This returned [] until 2026-08-25, so moving the
     # file aside left the whole comparison reporting "ok".
@@ -997,8 +1250,9 @@ docs:
         "takes sql fences and leaves python and text ones, the runner fails on a missing "
         "fixture and on a syntax error, an absent rehearsal workflow is a failure rather than "
         "a clean report, a built platform with no inspection entry and one that stops loading "
-        "without saying why are both caught, and a declared env variable nothing reads is "
-        "reported"
+        "without saying why are both caught, an inspection job or step that is switched off "
+        "or cannot fail is caught, an uploaded platform no inspection job lists is caught, and "
+        "a declared env variable nothing reads is reported"
     )
     return 0
 
@@ -1013,11 +1267,44 @@ def main() -> int:
         action="store_true",
         help="fail rather than skip when an input this check reads is absent",
     )
+    parser.add_argument(
+        "--uploaded-artifacts",
+        type=pathlib.Path,
+        help="a file of the artifact names a distribution run uploaded, one per line; checks "
+        "each has an inspection entry, and runs nothing else",
+    )
+    parser.add_argument(
+        "--tag",
+        action="store_true",
+        help="with --uploaded-artifacts: the run is a release tag's, so both inspection jobs run",
+    )
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
 
     if args.self_test:
         return self_test()
+
+    if args.uploaded_artifacts is not None:
+        workflow = load_yaml(REHEARSAL)
+        inputs = ((workflow.get("jobs") or {}).get(BUILD_JOB) or {}).get("with") or {}
+        names = args.uploaded_artifacts.read_text().splitlines()
+        problems = uploaded_artifact_problems(
+            workflow,
+            names,
+            str(inputs.get("extension_name", "")),
+            str(inputs.get("duckdb_version", "")),
+            args.tag,
+        )
+        if problems:
+            print("FAIL: this run uploaded an artifact that is not inspected:", file=sys.stderr)
+            for problem in problems:
+                print(f"       {problem}", file=sys.stderr)
+            return 1
+        print(
+            f"ok: every extension artifact this run uploaded has an entry in an inspection job "
+            f"it starts ({len(names)} artifact names read)"
+        )
+        return 0
 
     if args.extension is None:
         parser.error("--extension is required: the examples are run against a packaged artifact")

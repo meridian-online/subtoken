@@ -261,3 +261,40 @@ jobs:
             duckdb_asset: duckdb-cli-osx-arm64.tar.gz
 
     steps: *inspection_steps
+
+  # The inspection jobs' platform lists are checked against the distribution
+  # matrix in the extension-ci-tools submodule, at the commit this tree pins.
+  # The builds above call the reusable workflow at a branch, which moves, so a
+  # platform added there after the pin would be built and uploaded with no
+  # inspection entry while that check stayed green. This job asks the run
+  # itself what it uploaded and fails when an extension artifact has no entry
+  # in an inspection job this run starts.
+  every-upload-inspected:
+    name: every artifact this run uploaded is inspected
+    needs: [duckdb-stable-build, duckdb-everyday-build]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install PyYAML
+        run: python -m pip install pyyaml
+
+      - name: Compare the uploaded artifacts with the inspection jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_FLAG: ${{ startsWith(github.ref, 'refs/tags/') && '--tag' || '' }}
+        run: |
+          set -euo pipefail
+          gh api --paginate \
+            "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts" \
+            --jq '.artifacts[].name' > uploaded.txt
+          cat uploaded.txt
+          python scripts/check_description_examples.py --uploaded-artifacts uploaded.txt ${TAG_FLAG}
