@@ -44,6 +44,13 @@ Being a scalar is the point. It composes with `WHERE` and `LIMIT`, so you can em
 
 **Pairwise duplicate scoring, which is the strongest result in the run.** Over the 216 column names in 12 semantic classes, pooled average precision at telling a near-duplicate of a string from an unrelated string is 0.9113 for the bundled model, against 0.7262 for BM25 on the same 216 rows, on a scale whose floor is 0.5 because the pool holds one positive and one negative pair per anchor. Telling apart two strings that merely share a class is the harder question, and there the same corpus gives 0.6862 for the bundled model and 0.6815 for `all-MiniLM-L6-v2`.
 
+DuckDB already scores a pair, so this extension does not add a function for it: `list_cosine_similarity` over two vectors from `subtoken_embed` gives the score, and a higher score is a closer pair.
+
+```sql
+SELECT list_cosine_similarity(subtoken_embed('customer_email'), subtoken_embed('client_email_address')) AS near_duplicate,
+       list_cosine_similarity(subtoken_embed('customer_email'), subtoken_embed('invoice_total')) AS unrelated;
+```
+
 **Coarse classification and tagging.** Over those same 216 column names in 12 semantic classes, clustering the raw static vectors recovers more of the label structure than clustering MiniLM's — 0.3924 against 0.3510 by adjusted mutual information, which is how much knowing the clusters tells you about the labels. Read that one as indicative rather than settled, because 216 rows is a small sample; it is also the shape of text a database column usually holds.
 
 **Reading a corpus as regions.** Project these vectors down to two dimensions and the groups you see still line up with the corpus's own labels: 71% of what MiniLM's map recovers on long-form prose, 67% on short text, 88% on very short strings. That is measured against a random-vector control rather than against nothing, so it is a share of the structure a real embedder finds and a fake one does not.
@@ -86,6 +93,24 @@ Seven functions, and `subtoken_embed` is the one you came for.
 | `subtoken_cache_clear()` | `BIGINT` | drop the cached vectors; returns how many |
 
 There is no similarity or nearest-neighbour function, deliberately. See *What it is good at, and what it is not* above.
+
+DuckDB's own functions do both jobs instead. To score a pair, `list_cosine_similarity(subtoken_embed(a), subtoken_embed(b))`, as shown under *What it is good at*. For ranked lookup, with the neighbourhood figures above in mind, cast the vector to a fixed-width `FLOAT[256]` array (256 is this model's width, which `subtoken_version()` reports) and it takes an HNSW index from DuckDB's `vss` extension:
+
+```sql
+CREATE TABLE corpus_fixed AS
+    SELECT id, subtoken_embed(description)::FLOAT[256] AS v FROM corpus;
+
+INSTALL vss;
+LOAD vss;
+CREATE INDEX corpus_hnsw ON corpus_fixed USING HNSW (v) WITH (metric = 'cosine');
+
+SELECT id
+FROM corpus_fixed
+ORDER BY array_cosine_distance(v, subtoken_embed('a metal foundry')::FLOAT[256])
+LIMIT 2;
+```
+
+That index lives in memory. To keep it in a database file, `vss` asks for `SET hnsw_enable_experimental_persistence = true` before the `CREATE INDEX`.
 
 ### Which model wrote a stored vector
 
