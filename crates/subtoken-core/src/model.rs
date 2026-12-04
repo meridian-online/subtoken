@@ -624,6 +624,73 @@ mod tests {
         );
     }
 
+    /// The character cut pinned to the character, on a cut that changes which
+    /// ids reach the mean but not how many.
+    ///
+    /// The test above brackets the cut with a 21-character window, 3051 and
+    /// 3093 characters, so a cut that moved by up to 20 characters would pass
+    /// it. Here the text ends on character 3072 and then on character 3073: 146
+    /// reps of the dense word are 3066 characters, `"planet"` brings that to
+    /// exactly 3072, and one leading space adds a character and no token.
+    ///
+    /// The one character the cut takes turns `"planet"` into `"plane"`, and
+    /// both are single tokens in this vocabulary. So the cut text pools as
+    /// many ids as the whole text would have, and only the last id differs. A
+    /// verdict that compared the two id lists' lengths rather than the lists
+    /// themselves would answer "not truncated" here while `embed` pooled a
+    /// different word.
+    #[test]
+    fn the_character_cut_is_reported_to_the_character_on_a_cut_that_keeps_the_token_count() {
+        let model = bundled().expect("the bundled model loads");
+        let cut = MAX_TOKENS * model.truncation.median_token_length;
+        assert_eq!(cut, 3072, "the character cut this test is built around");
+
+        let dense = "internationalization ".repeat(146);
+        let on_the_cut = format!("{dense}planet");
+        let past_the_cut = format!(" {dense}planet");
+        assert_eq!(on_the_cut.chars().count(), cut);
+        assert_eq!(past_the_cut.chars().count(), cut + 1);
+
+        assert!(
+            !model.is_truncated(&on_the_cut),
+            "a text ending on character {cut} loses nothing to the cut"
+        );
+        assert_eq!(
+            model.embed(&on_the_cut).expect("embed"),
+            embed_with_no_cap(model, &on_the_cut),
+            "and the cap leaves its vector as it was"
+        );
+
+        let truncation = &model.truncation;
+        let whole = truncation.surviving_ids(&past_the_cut);
+        let pooled = truncation.surviving_ids(Truncation::char_truncate(
+            &past_the_cut,
+            MAX_TOKENS,
+            truncation.median_token_length,
+        ));
+        assert!(
+            whole.len() < MAX_TOKENS,
+            "the token cap is not in play: {} ids",
+            whole.len()
+        );
+        assert_eq!(
+            pooled.len(),
+            whole.len(),
+            "the cut keeps the id count: \"plane\" is one token as \"planet\" is"
+        );
+        assert_ne!(pooled, whole, "and changes the last id");
+
+        assert!(
+            model.is_truncated(&past_the_cut),
+            "a text one character past the cut, with the same id count, is reported truncated"
+        );
+        assert_ne!(
+            model.embed(&past_the_cut).expect("embed"),
+            embed_with_no_cap(model, &past_the_cut),
+            "because the cap moved its vector"
+        );
+    }
+
     /// The one token that appears in no probe's filler, appended to every probe
     /// a clip could be visible in.
     const MARKER: &str = "beacon";
@@ -648,7 +715,9 @@ mod tests {
         /// True for every probe ending in [`MARKER`]: a cut of either kind
         /// removes a *suffix*, so a clip of any size takes the marker with it,
         /// and the marker is a token the rest of the probe does not contain —
-        /// so the mean moves. False only where there is no in-vocabulary token
+        /// so the mean moves. True too for the two probes ending in `planet`,
+        /// whose one-character clip pools `plane` in its place, a token the
+        /// rest of the probe does not contain either. False only where there is no in-vocabulary token
         /// to lose in the first place, and nothing a vector could show.
         observable: bool,
     }
@@ -724,6 +793,22 @@ mod tests {
             probe(
                 "dense ascii past the character cut",
                 format!("{}{MARKER}", dense.repeat(147)),
+                true,
+                true,
+            ),
+            // 3072 characters, then 3073: the cut lands on the last character
+            // and then one past it, where it turns "planet" into "plane", one
+            // token for one token. The id count is unchanged and the ids are
+            // not, and the vector shows it.
+            probe(
+                "dense ascii ending exactly on the character cut",
+                format!("{}planet", dense.repeat(146)),
+                false,
+                true,
+            ),
+            probe(
+                "dense ascii one character past the cut, same id count",
+                format!(" {}planet", dense.repeat(146)),
                 true,
                 true,
             ),

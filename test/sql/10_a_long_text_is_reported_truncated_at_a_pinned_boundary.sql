@@ -99,6 +99,31 @@ SELECT must('past the character cut the marker was dropped before pooling, thoug
     IS NOT DISTINCT FROM
     (SELECT subtoken_embed(filler_only) FROM char_boundary WHERE filler_reps = 147));
 
+-- The same cut pinned to the character rather than to a 21-character window,
+-- on a cut that keeps the number of ids and changes one of them. 146 reps of
+-- the dense word and `planet` are exactly 3072 characters; a leading space
+-- adds a character and no token, so the cut then takes the final `t` and
+-- `planet` pools as `plane`, one token for one token.
+CREATE TABLE exact_char_boundary AS SELECT * FROM (VALUES
+    (3072, repeat('internationalization ', 146) || 'planet'),
+    (3073, ' ' || repeat('internationalization ', 146) || 'planet')
+) AS t(chars, probe);
+
+SELECT must('the exact character probes are 3072 and 3073 characters',
+    (SELECT list_sort(list(length(probe))) FROM exact_char_boundary) = [3072, 3073]);
+SELECT must('a text ending on character 3072 is not reported truncated',
+    (SELECT subtoken_is_truncated(probe) FROM exact_char_boundary WHERE chars = 3072) = false);
+SELECT must('a text one character past the cut is reported truncated, though it pools as many ids',
+    (SELECT subtoken_is_truncated(probe) FROM exact_char_boundary WHERE chars = 3073) = true);
+SELECT must('and what it pooled is the text with plane where planet was',
+    (SELECT subtoken_embed(probe) FROM exact_char_boundary WHERE chars = 3073)
+    IS NOT DISTINCT FROM
+    subtoken_embed(repeat('internationalization ', 146) || 'plane'));
+SELECT must('which is not the vector of the text with planet',
+    (SELECT subtoken_embed(probe) FROM exact_char_boundary WHERE chars = 3073)
+    IS DISTINCT FROM
+    (SELECT subtoken_embed(probe) FROM exact_char_boundary WHERE chars = 3072));
+
 -- Both boundaries again, in scripts where a character is not a byte and a
 -- character is not a token.
 --
