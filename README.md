@@ -241,7 +241,7 @@ The extension loads on exactly one DuckDB release, so each release is a small ch
 4. Set `MIN_DUCKDB_VERSION` in `crates/subtoken-duckdb/src/lib.rs`.
 5. Set `TARGET_DUCKDB_VERSION` in the `Makefile`.
 6. Set `DUCKDB_VERSION` in `.github/workflows/ci.yml`, and `DUCKDB_VERSION` and both build jobs' `duckdb_version` in `.github/workflows/MainDistributionPipeline.yml`. If extension-ci-tools has a new branch for the release, move all of its pins together: both build jobs' `uses:` ref and `ci_tools_version` in `MainDistributionPipeline.yml`, and the `extension-ci-tools` submodule. Then, with the outgoing version in place of `<old>` (dots escaped), `git grep -n '<old>' -- ':!crates/subtoken-duckdb-sys/vendor' ':!crates/subtoken-duckdb-sys/src/bindings.rs'` to catch any other copy.
-7. Update the "DuckDB <version> exactly" text in `README.md` and `description.yml`.
+7. Update the "DuckDB <version> exactly" text in `README.md` and `description.yml`, and the version and release link in `CONTRIBUTING.md`.
 8. After the change is merged, change the registry entry in `duckdb/community-extensions`.
 
 `make community-check` is the local form of the registry's own build. It needs `git submodule update --init --recursive` for `extension-ci-tools`, and it creates `configure/`, which is gitignored. `configure/extension_version.txt` must never be tracked: the upstream recipe writes that file only when it is absent, so a tracked copy would never be refreshed and would stamp a stale version onto every published artifact.
@@ -264,6 +264,10 @@ Early. The extension builds, loads and answers queries, and it is in the DuckDB 
 `minishlab/potion-base-8M`, a Model2Vec static embedding model, taken from its published release at a pinned revision and compiled into the binary. Its files, their checksums and the revision they came from are in [`models/potion-base-8M/SOURCE.md`](models/potion-base-8M/SOURCE.md), and a test recomputes those checksums so a swapped asset reddens rather than shipping. The quality position above was measured on this model; a different one would need the measurement redone.
 
 That file also records why this model and not a larger one from the same family. The same run measured `potion-base-32M` and `potion-retrieval-32M`, which score better than this one on some of the figures above and worse on others; what decided the bundle is that their weights file is over four times the size of this one, on an artifact that is already among the largest the community registry serves.
+
+## Contributing
+
+Fixes, docs and tests are welcome directly. A new feature or a change to the bundled model starts as an issue. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, the checks to run and what a model change has to bring with it.
 
 ## Licence
 
