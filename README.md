@@ -265,6 +265,10 @@ Early. The extension builds, loads and answers queries, and it is in the DuckDB 
 
 That file also records why this model and not a larger one from the same family. The same run measured `potion-base-32M` and `potion-retrieval-32M`, which score better than this one on some of the figures above and worse on others; what decided the bundle is that their weights file is over four times the size of this one, on an artifact that is already among the largest the community registry serves.
 
+## Contributing
+
+Fixes, docs and tests are welcome directly. A new feature or a change to the bundled model starts as an issue. [CONTRIBUTING.md](CONTRIBUTING.md) has the setup, the checks to run and what a model change has to bring with it.
+
 ## Licence
 
 This repository is MIT; the `LICENSE` file at its root is that licence and covers the code here.
