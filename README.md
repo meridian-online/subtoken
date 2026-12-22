@@ -241,7 +241,7 @@ The extension loads on exactly one DuckDB release, so each release is a small ch
 4. Set `MIN_DUCKDB_VERSION` in `crates/subtoken-duckdb/src/lib.rs`.
 5. Set `TARGET_DUCKDB_VERSION` in the `Makefile`.
 6. Set `DUCKDB_VERSION` in `.github/workflows/ci.yml`, and `DUCKDB_VERSION` and both build jobs' `duckdb_version` in `.github/workflows/MainDistributionPipeline.yml`. If extension-ci-tools has a new branch for the release, move all of its pins together: both build jobs' `uses:` ref and `ci_tools_version` in `MainDistributionPipeline.yml`, and the `extension-ci-tools` submodule. Then, with the outgoing version in place of `<old>` (dots escaped), `git grep -n '<old>' -- ':!crates/subtoken-duckdb-sys/vendor' ':!crates/subtoken-duckdb-sys/src/bindings.rs'` to catch any other copy.
-7. Update the "DuckDB <version> exactly" text in `README.md` and `description.yml`.
+7. Update the "DuckDB <version> exactly" text in `README.md` and `description.yml`, and the version and release link in `CONTRIBUTING.md`.
 8. After the change is merged, change the registry entry in `duckdb/community-extensions`.
 
 `make community-check` is the local form of the registry's own build. It needs `git submodule update --init --recursive` for `extension-ci-tools`, and it creates `configure/`, which is gitignored. `configure/extension_version.txt` must never be tracked: the upstream recipe writes that file only when it is absent, so a tracked copy would never be refreshed and would stamp a stale version onto every published artifact.

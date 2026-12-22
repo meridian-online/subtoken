@@ -10,11 +10,12 @@ Thank you for helping. This guide says what you can send, how to build and test 
 - a bug fix, with a test that fails without it
 - a documentation fix
 - a test
-- a request for a dataset, through the [open-analytics issue forms](https://github.com/meridian-online/open-analytics/issues/new/choose)
 
 **Open an issue first for a new feature or a change to the bundled model.** A new SQL function is a feature. Say what you are trying to do and why, and wait for a maintainer to agree before you write the code. A large feature that arrives without an issue may be closed without a review.
 
 There is no similarity or nearest-neighbour function, on purpose. The [README](README.md#what-it-is-not-for) gives the reason.
+
+**Ask for a dataset in open-analytics.** subtoken holds no datasets. Meridian publishes them from another repository, and its [issue forms](https://github.com/meridian-online/open-analytics/issues/new/choose) take requests and data errors.
 
 **Report a security problem privately.** The [security policy](https://github.com/meridian-online/.github/blob/main/SECURITY.md) says how.
 
