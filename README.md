@@ -16,7 +16,7 @@ LIMIT 100;
 
 ## Requirements
 
-The extension needs DuckDB 2.0.1 exactly. DuckDB 2.0 ships its v2 C API as unstable, so a build loads only on the DuckDB release it was built for; each DuckDB release gets a rebuild. If you are on DuckDB 1.5, `INSTALL subtoken FROM community` fetches the earlier build, which stays pinned to the v1 commit it was published from.
+The extension needs DuckDB 2.0.1 exactly. DuckDB 2.0 ships its v2 C API as unstable, so a build loads only on the DuckDB release it was built for; each DuckDB release gets a rebuild. If you are on DuckDB 1.5.5 or 1.5.6, `INSTALL subtoken FROM community` fetches the earlier build, which stays pinned to the v1 commit it was published from. DuckDB 1.5.0 to 1.5.4 have no build.
 
 `duckdb_functions()` describes each function, with real parameter names, a description, a runnable example and a category:
 
